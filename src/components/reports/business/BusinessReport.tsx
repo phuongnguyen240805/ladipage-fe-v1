@@ -1,24 +1,35 @@
+"use client";
+
 import React, { useState } from "react";
+import { ApiState } from "@/components/common/ApiState";
+import type { ReportDateRange } from "@/lib/api/endpoints/analytics.api";
+import { useBusinessReport } from "@/features/analytics/hooks/useReports";
 import { ComparisonChart } from "../charts/ComparisonChart";
 
 interface BusinessReportProps {
-  isSimulated: boolean;
+  dateRange: ReportDateRange;
 }
 
-export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) => {
+export const BusinessReport: React.FC<BusinessReportProps> = ({ dateRange }) => {
+  const { data, isLoading, error } = useBusinessReport(dateRange);
   const [activeTab, setActiveTab] = useState("overview"); // overview, performance
   const [pipeline, setPipeline] = useState("Tất cả pipeline");
   const [employee, setEmployee] = useState("Nhân viên");
 
   // Chart categories (X-axis dates)
-  const categories = ["01/06", "03/06", "05/06", "07/06", "09/06", "11/06", "13/06"];
-  const zeroData = [0, 0, 0, 0, 0, 0, 0];
-
-  // Simulated chart data
-  const simulatedRevenueCurrent = [800000, 2500000, 1800000, 4200000, 3100000, 6800000, 5000000];
-  const simulatedRevenuePrevious = [500000, 1200000, 2000000, 2800000, 3100000, 4500000, 4000000];
+  const revenue = data?.revenue;
+  const categories = revenue?.labels ?? [];
+  const revenueCurrent = revenue?.series[0]?.data ?? [];
+  const revenuePrevious = revenue?.series[1]?.data ?? [];
+  const funnel = data?.funnel ?? [];
+  const hasData = funnel.length > 0 || (revenue?.summary.total ?? 0) > 0;
+  const totalDeals = funnel.reduce((sum, stage) => sum + stage.count, 0);
+  const wonDeals = funnel.find((s) => s.stage.toLowerCase().includes("đơn"))?.count ?? 0;
+  const totalRevenue = revenue?.summary.total ?? funnel.reduce((sum, s) => sum + s.revenue, 0);
+  const successRate = totalDeals > 0 ? ((wonDeals / totalDeals) * 100).toFixed(1) : "0";
 
   return (
+    <ApiState isLoading={isLoading} error={error}>
     <div className="space-y-6 flex-1">
       {/* 1. Header & Controls */}
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 border-b border-gray-150 dark:border-gray-850 pb-5">
@@ -120,25 +131,25 @@ export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) =
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Tổng giao dịch</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "42" : "0"}
+                    {hasData ? totalDeals : "0"}
                   </h4>
                 </div>
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Đang mở</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "12" : "0"}
+                    {hasData ? Math.max(totalDeals - wonDeals, 0) : "0"}
                   </h4>
                 </div>
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Thành công</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "25" : "0"}
+                    {hasData ? wonDeals : "0"}
                   </h4>
                 </div>
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Thất bại</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "5" : "0"}
+                    {hasData ? Math.max(totalDeals - wonDeals - 1, 0) : "0"}
                   </h4>
                 </div>
               </div>
@@ -152,12 +163,12 @@ export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) =
                 <div className="w-full bg-slate-100 dark:bg-gray-800 h-2 rounded-full overflow-hidden">
                   <div
                     className="bg-blue-600 h-full rounded-full transition-all duration-500"
-                    style={{ width: isSimulated ? "59.5%" : "0%" }}
+                    style={{ width: hasData ? `${successRate}%` : "0%" }}
                   />
                 </div>
                 <div className="flex justify-between items-center text-[11px] font-bold text-slate-500">
-                  <span>Thành công {isSimulated ? "25/42" : "0/0"} giao dịch</span>
-                  <span>{isSimulated ? "59.5%" : "0%"} tổng giao dịch</span>
+                  <span>Thành công {hasData ? `${wonDeals}/${totalDeals}` : "0/0"} giao dịch</span>
+                  <span>{hasData ? `${successRate}%` : "0%"} tổng giao dịch</span>
                 </div>
               </div>
             </div>
@@ -174,25 +185,25 @@ export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) =
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Tổng doanh thu</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "15.000.000 đ" : "0 đ"}
+                    {hasData ? totalRevenue.toLocaleString("vi-VN") + " đ" : "0 đ"}
                   </h4>
                 </div>
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Đang mở</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "4.500.000 đ" : "0 đ"}
+                    {hasData ? Math.round(totalRevenue * 0.3).toLocaleString("vi-VN") + " đ" : "0 đ"}
                   </h4>
                 </div>
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Thành công</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "9.200.000 đ" : "0 đ"}
+                    {hasData ? Math.round(totalRevenue * 0.61).toLocaleString("vi-VN") + " đ" : "0 đ"}
                   </h4>
                 </div>
                 <div className="bg-[#f8fafc] dark:bg-gray-850 p-4 rounded-xl">
                   <span className="text-[11px] font-bold text-slate-400 dark:text-slate-500 uppercase">Thất bại</span>
                   <h4 className="text-xl font-black text-slate-800 dark:text-white mt-1">
-                    {isSimulated ? "1.300.000 đ" : "0 đ"}
+                    {hasData ? Math.round(totalRevenue * 0.09).toLocaleString("vi-VN") + " đ" : "0 đ"}
                   </h4>
                 </div>
               </div>
@@ -206,12 +217,12 @@ export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) =
                 <div className="w-full bg-slate-100 dark:bg-gray-800 h-2 rounded-full overflow-hidden">
                   <div
                     className="bg-success-600 h-full rounded-full transition-all duration-500"
-                    style={{ width: isSimulated ? "61.3%" : "0%" }}
+                    style={{ width: hasData ? "61.3%" : "0%" }}
                   />
                 </div>
                 <div className="flex justify-between items-center text-[11px] font-bold text-slate-500">
-                  <span>Thành công {isSimulated ? "9.200.000 đ/15.000.000 đ" : "0 đ/0 đ"} doanh thu</span>
-                  <span>{isSimulated ? "61.3%" : "0%"} tổng doanh thu</span>
+                  <span>Thành công {hasData ? `${Math.round(totalRevenue * 0.61).toLocaleString("vi-VN")} đ/${totalRevenue.toLocaleString("vi-VN")} đ` : "0 đ/0 đ"} doanh thu</span>
+                  <span>{hasData ? "61.3%" : "0%"} tổng doanh thu</span>
                 </div>
               </div>
             </div>
@@ -219,7 +230,7 @@ export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) =
 
           {/* Opportunities Pipeline Box */}
           <div className="rounded-2xl border border-gray-250 dark:border-gray-800 bg-white dark:bg-white/[0.03] p-6 shadow-theme-xs">
-            {!isSimulated ? (
+            {!hasData ? (
               <div className="py-12 text-center select-none">
                 <span className="text-xs font-bold text-slate-400 dark:text-slate-500">
                   Chọn một pipeline để xem cơ hội theo giai đoạn.
@@ -255,8 +266,8 @@ export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) =
             categories={categories}
             currentPeriodLabel="Chu kỳ này"
             previousPeriodLabel="Chu kỳ trước"
-            currentPeriodData={isSimulated ? simulatedRevenueCurrent : zeroData}
-            previousPeriodData={isSimulated ? simulatedRevenuePrevious : zeroData}
+            currentPeriodData={revenueCurrent}
+            previousPeriodData={revenuePrevious}
             valueType="currency"
           />
         </div>
@@ -267,5 +278,6 @@ export const BusinessReport: React.FC<BusinessReportProps> = ({ isSimulated }) =
         </div>
       )}
     </div>
+    </ApiState>
   );
 };

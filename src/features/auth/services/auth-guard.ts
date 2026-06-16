@@ -3,16 +3,15 @@ import { facebookAuthService } from "./facebook-auth.service";
 import { CheckpointState } from "../types";
 
 export class AuthGuard {
-  /**
-   * Check if the active Facebook session is valid.
-   * Updates store status and returns the resulting checkpoint state.
-   */
   async checkFacebookAuth(): Promise<CheckpointState> {
     const store = useAuthStore.getState();
-    const uid = store.uid;
+    const uid = store.facebook.uid;
 
     if (!uid) {
-      store.setAuthContext({ status: "not_login", error: "Session missing, please login." });
+      store.setFacebookContext({
+        status: "not_login",
+        error: "Session missing, please login.",
+      });
       return "not_login";
     }
 
@@ -22,12 +21,15 @@ export class AuthGuard {
         return context.status;
       }
 
-      let token = store.profile?.tokenSet?.eaag;
+      let token = store.facebook.profile?.tokenSet?.eaag;
       if (!token) {
         await facebookAuthService.refreshFullTokens();
-        token = useAuthStore.getState().profile?.tokenSet?.eaag;
+        token = useAuthStore.getState().facebook.profile?.tokenSet?.eaag;
         if (!token) {
-          store.setAuthContext({ status: "not_login", error: "Access token unavailable." });
+          store.setFacebookContext({
+            status: "not_login",
+            error: "Access token unavailable.",
+          });
           return "not_login";
         }
       }
@@ -35,15 +37,18 @@ export class AuthGuard {
       let isLive = await facebookAuthService.validateTokenLiveness(token, "eaag");
       if (!isLive) {
         await facebookAuthService.refreshFullTokens();
-        token = useAuthStore.getState().profile?.tokenSet?.eaag;
+        token = useAuthStore.getState().facebook.profile?.tokenSet?.eaag;
         if (!token) {
-          store.setAuthContext({ status: "not_login", error: "Token refresh failed." });
+          store.setFacebookContext({
+            status: "not_login",
+            error: "Token refresh failed.",
+          });
           return "not_login";
         }
 
         isLive = await facebookAuthService.validateTokenLiveness(token, "eaag");
         if (!isLive) {
-          store.setAuthContext({
+          store.setFacebookContext({
             status: "not_login",
             error: "Token validation failed after refresh.",
           });
@@ -51,23 +56,31 @@ export class AuthGuard {
         }
       }
 
-      store.setAuthContext({ status: "ok", error: undefined, lastChecked: Date.now() });
+      store.setFacebookContext({
+        status: "ok",
+        error: undefined,
+        lastChecked: Date.now(),
+      });
       return "ok";
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : "Unknown auth error";
       console.error("[AuthGuard] Error checking facebook auth:", err);
-      store.setAuthContext({ status: "extension_unavailable", error: message });
+      store.setFacebookContext({ status: "extension_unavailable", error: message });
       return "extension_unavailable";
     }
   }
 
-  /**
-   * Helper to ensure user is logged in before executing a callback
-   */
+  isPlatformAuthenticated(): boolean {
+    const { platformStatus, platform } = useAuthStore.getState();
+    return platformStatus === "authenticated" && !!platform.nestToken;
+  }
+
   async guardAction<T>(actionName: string, callback: () => Promise<T>): Promise<T> {
     const status = await this.checkFacebookAuth();
     if (status !== "ok") {
-      throw new Error(`Action '${actionName}' blocked: Facebook session is in state '${status}'`);
+      throw new Error(
+        `Action '${actionName}' blocked: Facebook session is in state '${status}'`
+      );
     }
     return callback();
   }

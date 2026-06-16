@@ -1,4 +1,7 @@
 import React, { useState, useRef, useEffect } from "react";
+import { UpgradeModal } from "@/components/billing/UpgradeModal";
+import { useBillingUsage } from "@/features/billing/hooks/useBilling";
+import { useModal } from "@/hooks/useModal";
 import { DomainItem } from "../dung-chung/types";
 import { IconSearch } from "../dung-chung/icons";
 import { CreateDomainModal } from "./CreateDomainModal";
@@ -17,6 +20,12 @@ export const DomainsConfig: React.FC<DomainsConfigProps> = ({
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isUpgradePopoverOpen, setIsUpgradePopoverOpen] = useState(false);
+  const upgradeModal = useModal();
+  const { data: usage } = useBillingUsage();
+
+  const domainsUsed = usage?.domains.used ?? 0;
+  const domainsLimit = usage?.domains.limit ?? 0;
+  const atDomainLimit = domainsLimit > 0 ? domainsUsed >= domainsLimit : domainsLimit === 0;
 
   const popoverRef = useRef<HTMLDivElement>(null);
 
@@ -69,7 +78,13 @@ export const DomainsConfig: React.FC<DomainsConfigProps> = ({
         {/* Upgrade popover trigger button */}
         <div className="relative" ref={popoverRef}>
           <button 
-            onClick={() => setIsUpgradePopoverOpen(!isUpgradePopoverOpen)}
+            onClick={() => {
+              if (atDomainLimit) {
+                setIsUpgradePopoverOpen(!isUpgradePopoverOpen);
+              } else {
+                setIsModalOpen(true);
+              }
+            }}
             className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-sm transition duration-150 cursor-pointer"
           >
             <span>+ Tạo tên miền</span>
@@ -90,13 +105,19 @@ export const DomainsConfig: React.FC<DomainsConfigProps> = ({
                     Đã đạt giới hạn gói
                   </h4>
                   <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed font-medium">
-                    Bạn đã dùng <strong className="text-slate-800 dark:text-gray-200">0/0</strong> tên miền — đã đạt giới hạn của gói hiện tại. Nâng cấp gói hoặc mua thêm để tiếp tục.
+                    Bạn đã dùng <strong className="text-slate-800 dark:text-gray-200">{domainsUsed}/{domainsLimit}</strong> tên miền — đã đạt giới hạn của gói hiện tại. Nâng cấp gói hoặc mua thêm để tiếp tục.
                   </p>
                 </div>
               </div>
 
               <div className="flex flex-col gap-2">
-                <button className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition shadow-xs cursor-pointer flex items-center justify-center gap-1">
+                <button
+                  onClick={() => {
+                    setIsUpgradePopoverOpen(false);
+                    upgradeModal.openModal();
+                  }}
+                  className="w-full py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-lg transition shadow-xs cursor-pointer flex items-center justify-center gap-1"
+                >
                   <span>↗ Nâng cấp gói cao hơn</span>
                 </button>
                 <button className="w-full py-2 bg-white hover:bg-slate-50 text-blue-600 border border-gray-200 hover:border-gray-300 dark:bg-gray-900 dark:text-blue-400 dark:border-gray-800 dark:hover:bg-gray-850 text-xs font-bold rounded-lg transition cursor-pointer flex items-center justify-center gap-1.5">
@@ -280,6 +301,7 @@ export const DomainsConfig: React.FC<DomainsConfigProps> = ({
         onClose={() => setIsModalOpen(false)}
         onCreateDomain={onAddDomain}
       />
+      <UpgradeModal isOpen={upgradeModal.isOpen} onClose={upgradeModal.closeModal} />
     </div>
   );
 };

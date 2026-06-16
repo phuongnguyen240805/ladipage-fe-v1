@@ -1,7 +1,24 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  async redirects() {
+    return [
+      {
+        source: "/settings",
+        destination: "/facebook-ads/cai-dat",
+        permanent: false,
+      },
+    ];
+  },
+  async rewrites() {
+    const apiTarget = process.env.API_PROXY_TARGET ?? "http://localhost:7002";
+    return [
+      {
+        source: "/api/:path*",
+        destination: `${apiTarget}/api/:path*`,
+      },
+    ];
+  },
   webpack(config) {
     config.module.rules.push({
       test: /\.svg$/,

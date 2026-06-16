@@ -1,11 +1,14 @@
 import React, { useState } from "react";
 import { ComparisonChart } from "../charts/ComparisonChart";
 
+import type { ReportDateRange } from "@/lib/api/endpoints/analytics.api";
+
 interface JobsReportProps {
-  isSimulated: boolean;
+  dateRange: ReportDateRange;
 }
 
-export const JobsReport: React.FC<JobsReportProps> = ({ isSimulated }) => {
+export const JobsReport: React.FC<JobsReportProps> = ({ dateRange: _dateRange }) => {
+  const isSimulated = false;
   const [activeTab, setActiveTab] = useState("overview"); // overview, performance, volume
   const [space, setSpace] = useState("Chọn Space");
   const [member, setMember] = useState("Chọn thành viên");

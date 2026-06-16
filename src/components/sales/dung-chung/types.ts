@@ -8,6 +8,7 @@ export type OrderItem = {
   totalPrice: number;
   status: "PENDING" | "SHIPPED" | "UNPAID" | "SPAM" | "COMPLETED";
   createdAt: string;
+  orderId?: number;
 };
 
 export type ProductItem = {

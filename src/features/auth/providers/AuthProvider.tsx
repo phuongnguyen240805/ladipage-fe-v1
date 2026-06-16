@@ -2,11 +2,21 @@
 
 import React, { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { isPublicAuthPath } from "../constants";
+import {
+  AUTH_STORE_KEY,
+  isFacebookAdsPath,
+  isPublicAuthPath,
+} from "../constants";
 import { useTokenRefresh } from "../hooks/useTokenRefresh";
 import { authGuard } from "../services/auth-guard";
+import { platformAuthService } from "../services/platform-auth.service";
 import { useAuthStore } from "../stores/auth.store";
-import { clearSessionCookie, setSessionCookie } from "../utils/session-cookie";
+import { safeRehydrateAuthStore } from "../utils/auth-persist";
+import {
+  setFbSessionCookie,
+  clearFbSessionCookie,
+  setNestSessionCookie,
+} from "../utils/session-cookie";
 
 interface AuthProviderProps {
   children: React.ReactNode;
@@ -20,8 +30,11 @@ function redirectToSignIn(router: ReturnType<typeof useRouter>, pathname: string
 export function AuthProvider({ children }: AuthProviderProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const uid = useAuthStore((state) => state.uid);
-  const status = useAuthStore((state) => state.status);
+  const platformStatus = useAuthStore((state) => state.platformStatus);
+  const nestToken = useAuthStore((state) => state.platform.nestToken);
+  const authBootstrapped = useAuthStore((state) => state.authBootstrapped);
+  const fbUid = useAuthStore((state) => state.facebook.uid);
+  const fbStatus = useAuthStore((state) => state.facebook.status);
   const initializedRef = useRef(false);
 
   useTokenRefresh();
@@ -31,24 +44,34 @@ export function AuthProvider({ children }: AuthProviderProps) {
     initializedRef.current = true;
 
     const initializeAuth = async () => {
-      await useAuthStore.persist.rehydrate();
+      const store = useAuthStore.getState();
+      store.setAuthBootstrapped(false);
+
+      await safeRehydrateAuthStore();
 
       const currentPath = window.location.pathname;
-      if (isPublicAuthPath(currentPath)) return;
+      if (isPublicAuthPath(currentPath)) {
+        store.setAuthBootstrapped(true);
+        return;
+      }
 
-      const store = useAuthStore.getState();
-      const hasToken = !!store.profile?.tokenSet?.eaag;
+      const ok = await platformAuthService.initializeFromStore();
+      store.setAuthBootstrapped(true);
 
-      if (!store.uid || !hasToken) {
-        store.clearAuth();
+      if (!ok) {
         redirectToSignIn(router, currentPath);
         return;
       }
 
-      const authStatus = await authGuard.checkFacebookAuth();
-      if (authStatus !== "ok") {
-        useAuthStore.getState().clearAuth();
-        redirectToSignIn(router, currentPath);
+      const token = useAuthStore.getState().platform.nestToken;
+      if (token) setNestSessionCookie(token);
+
+      if (isFacebookAdsPath(currentPath)) {
+        const hasFbToken =
+          !!useAuthStore.getState().facebook.profile?.tokenSet?.eaag;
+        if (useAuthStore.getState().facebook.uid && hasFbToken) {
+          await authGuard.checkFacebookAuth();
+        }
       }
     };
 
@@ -58,37 +81,41 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     if (isPublicAuthPath(pathname)) return;
 
-    const hasToken = !!useAuthStore.getState().profile?.tokenSet?.eaag;
-    if (status === "ok" && uid && hasToken) {
-      setSessionCookie(uid);
+    if (platformStatus === "authenticated" && nestToken) {
+      setNestSessionCookie(nestToken);
+    }
+  }, [platformStatus, nestToken, pathname]);
+
+  useEffect(() => {
+    if (!isFacebookAdsPath(pathname)) return;
+
+    const hasFbToken = !!useAuthStore.getState().facebook.profile?.tokenSet?.eaag;
+    if (fbStatus === "ok" && fbUid && hasFbToken) {
+      setFbSessionCookie(fbUid);
       return;
     }
-
-    clearSessionCookie();
-  }, [status, uid, pathname]);
+    clearFbSessionCookie();
+  }, [fbStatus, fbUid, pathname]);
 
   useEffect(() => {
     const onStorage = (event: StorageEvent) => {
-      if (event.key !== "facebook-auth-store") return;
+      if (event.key !== AUTH_STORE_KEY) return;
 
       const rehydrate = async () => {
-        await useAuthStore.persist.rehydrate();
-        const store = useAuthStore.getState();
+        await safeRehydrateAuthStore();
         const currentPath = window.location.pathname;
-
         if (isPublicAuthPath(currentPath)) return;
 
-        const hasToken = !!store.profile?.tokenSet?.eaag;
-        if (!store.uid || !hasToken) {
-          store.clearAuth();
+        const store = useAuthStore.getState();
+        if (!store.platform.nestToken) {
           redirectToSignIn(router, currentPath);
           return;
         }
 
-        const authStatus = await authGuard.checkFacebookAuth();
-        if (authStatus !== "ok") {
-          store.clearAuth();
-          redirectToSignIn(router, currentPath);
+        setNestSessionCookie(store.platform.nestToken);
+
+        if (isFacebookAdsPath(currentPath)) {
+          await authGuard.checkFacebookAuth();
         }
       };
 
@@ -98,6 +125,17 @@ export function AuthProvider({ children }: AuthProviderProps) {
     window.addEventListener("storage", onStorage);
     return () => window.removeEventListener("storage", onStorage);
   }, [router]);
+
+  if (!isPublicAuthPath(pathname) && !authBootstrapped) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-white dark:bg-gray-900">
+        <div className="flex flex-col items-center gap-3 text-sm text-slate-500 dark:text-slate-400">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-blue-600 border-t-transparent" />
+          <span>Đang khởi tạo phiên đăng nhập...</span>
+        </div>
+      </div>
+    );
+  }
 
   return <>{children}</>;
 }

@@ -1,30 +1,30 @@
+"use client";
+
 import React, { useState } from "react";
+import { ApiState } from "@/components/common/ApiState";
+import type { ReportDateRange } from "@/lib/api/endpoints/analytics.api";
+import { useCustomersReport } from "@/features/analytics/hooks/useReports";
 import { ComparisonChart } from "../charts/ComparisonChart";
 
 interface CustomerReportProps {
-  isSimulated: boolean;
+  dateRange: ReportDateRange;
 }
 
-export const CustomerReport: React.FC<CustomerReportProps> = ({ isSimulated }) => {
+export const CustomerReport: React.FC<CustomerReportProps> = ({ dateRange }) => {
+  const { data, isLoading, error } = useCustomersReport(dateRange);
   const [activeTab, setActiveTab] = useState("overview"); // overview, segments, time
   const [selectedTag, setSelectedTag] = useState("Chọn tag");
 
   // Chart categories (31/05 to 13/06)
-  const categories = [
-    "31/05", "01/06", "02/06", "03/06", "04/06", "05/06", "06/06",
-    "07/06", "08/06", "09/06", "10/06", "11/06", "12/06", "13/06"
-  ];
-
-  const zeroData = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-
-  // Simulated data
-  const newCustomersCurrent = [1, 3, 0, 5, 2, 4, 1, 6, 2, 0, 8, 3, 5, 4];
-  const newCustomersPrevious = [2, 1, 4, 2, 0, 3, 5, 1, 2, 6, 1, 0, 3, 2];
-
-  const cumulativeCustomersCurrent = [10, 13, 13, 18, 20, 24, 25, 31, 33, 33, 41, 44, 49, 53];
-  const cumulativeCustomersPrevious = [5, 6, 10, 12, 12, 15, 20, 21, 23, 29, 30, 30, 33, 35];
+  const newCustomers = data?.newCustomers;
+  const returning = data?.returningCustomers;
+  const categories = newCustomers?.labels ?? [];
+  const newCustomersCurrent = newCustomers?.series[0]?.data ?? [];
+  const newCustomersPrevious = returning?.series[0]?.data ?? [];
+  const hasData = (newCustomers?.summary.total ?? 0) > 0;
 
   return (
+    <ApiState isLoading={isLoading} error={error}>
     <div className="space-y-6 flex-1">
       {/* 1. Header & Controls */}
       <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 border-b border-gray-150 dark:border-gray-850 pb-5">
@@ -109,8 +109,8 @@ export const CustomerReport: React.FC<CustomerReportProps> = ({ isSimulated }) =
             categories={categories}
             currentPeriodLabel="Chu kỳ này (Khách hàng mới theo ngày)"
             previousPeriodLabel="Chu kỳ trước"
-            currentPeriodData={isSimulated ? newCustomersCurrent : zeroData}
-            previousPeriodData={isSimulated ? newCustomersPrevious : zeroData}
+            currentPeriodData={hasData ? newCustomersCurrent : []}
+            previousPeriodData={hasData ? newCustomersPrevious : []}
             valueType="number"
           />
 
@@ -120,8 +120,8 @@ export const CustomerReport: React.FC<CustomerReportProps> = ({ isSimulated }) =
             categories={categories}
             currentPeriodLabel="Chu kỳ này"
             previousPeriodLabel="Chu kỳ trước"
-            currentPeriodData={isSimulated ? cumulativeCustomersCurrent : zeroData}
-            previousPeriodData={isSimulated ? cumulativeCustomersPrevious : zeroData}
+            currentPeriodData={hasData ? newCustomersCurrent : []}
+            previousPeriodData={hasData ? newCustomersPrevious : []}
             valueType="number"
           />
         </div>
@@ -135,5 +135,6 @@ export const CustomerReport: React.FC<CustomerReportProps> = ({ isSimulated }) =
         </div>
       )}
     </div>
+    </ApiState>
   );
 };

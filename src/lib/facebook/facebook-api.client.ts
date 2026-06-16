@@ -73,7 +73,7 @@ export class FacebookApiClient {
       }
 
       if (this.isTokenError(result.error.code) && isRetry) {
-        useAuthStore.getState().clearAuth();
+        useAuthStore.getState().clearFacebookAuth();
       }
 
       throw new FacebookApiError(result.error);

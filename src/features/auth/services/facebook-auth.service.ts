@@ -1,19 +1,24 @@
+import { extensionBridge } from "@/features/bridge/services/extension-bridge.service";
 import { useAuthStore } from "../stores/auth.store";
 import { tokenManager } from "./token-manager";
 import { tokenValidationService } from "./token-validation.service";
 import { FacebookTokenSet, FacebookUserProfile, CheckpointState } from "../types";
 
+interface BridgeSessionInfo {
+  uid?: string;
+  name?: string;
+  cookie?: string;
+  eaag?: string;
+  eaab?: string;
+  eaai?: string;
+  eaah?: string;
+}
+
 export class FacebookAuthService {
-  /**
-   * Get the active Facebook UID from the store
-   */
   getActiveUid(): string | null {
-    return useAuthStore.getState().uid;
+    return useAuthStore.getState().facebook.uid;
   }
 
-  /**
-   * Resolve auth context for a given UID and requirements
-   */
   async resolveAuthContext(
     uid: string | null,
     requirements?: { requireTokens?: (keyof FacebookTokenSet)[] }
@@ -24,7 +29,7 @@ export class FacebookAuthService {
     error?: string;
   }> {
     const store = useAuthStore.getState();
-    const currentUid = uid || store.uid;
+    const currentUid = uid || store.facebook.uid;
 
     if (!currentUid) {
       return {
@@ -35,7 +40,7 @@ export class FacebookAuthService {
       };
     }
 
-    const profile = store.profile;
+    const profile = store.facebook.profile;
     if (!profile || profile.uid !== currentUid) {
       return {
         uid: currentUid,
@@ -61,158 +66,109 @@ export class FacebookAuthService {
     return {
       uid: currentUid,
       profile,
-      status: store.status,
-      error: store.error,
+      status: store.facebook.status,
+      error: store.facebook.error,
     };
   }
 
-  /**
-   * Ensure that we have a live access token for a specific action.
-   * If token is missing or expired, attempt to refresh.
-   */
   async ensureLiveAccessTokenForAction(
     actionName: string,
     tokenType: keyof FacebookTokenSet = "eaag"
   ): Promise<string> {
     const store = useAuthStore.getState();
-    const profile = store.profile;
+    const profile = store.facebook.profile;
     const token = profile?.tokenSet?.[tokenType];
 
     if (!token) {
-      console.log(`[AuthService] No token found for action: ${actionName}, trying to refresh...`);
       await this.refreshFullTokens();
-      const refreshedProfile = useAuthStore.getState().profile;
-      const refreshedToken = refreshedProfile?.tokenSet?.[tokenType];
-      if (!refreshedToken) {
-        throw new Error(`Facebook access token (${tokenType.toUpperCase()}) unavailable for action: ${actionName}`);
+      const refreshed = useAuthStore.getState().facebook.profile?.tokenSet?.[tokenType];
+      if (!refreshed) {
+        throw new Error(`Action '${actionName}' blocked: no ${tokenType} token.`);
       }
-      return refreshedToken;
+      return refreshed;
     }
 
     const isLive = await this.validateTokenLiveness(token, tokenType);
     if (!isLive) {
-      console.log(`[AuthService] Token expired/invalid for action: ${actionName}, refreshing...`);
-      tokenValidationService.invalidateToken(token, tokenType);
       await this.refreshFullTokens();
-      const refreshedProfile = useAuthStore.getState().profile;
-      const refreshedToken = refreshedProfile?.tokenSet?.[tokenType];
-      if (!refreshedToken) {
-        throw new Error(`Facebook access token (${tokenType.toUpperCase()}) expired and refresh failed.`);
+      const refreshed = useAuthStore.getState().facebook.profile?.tokenSet?.[tokenType];
+      if (!refreshed) {
+        throw new Error(`Action '${actionName}' blocked: token refresh failed.`);
       }
-
-      const revalidated = await this.validateTokenLiveness(refreshedToken, tokenType);
-      if (!revalidated) {
-        throw new Error(`Facebook access token (${tokenType.toUpperCase()}) failed validation after refresh.`);
-      }
-
-      return refreshedToken;
+      return refreshed;
     }
 
     return token;
   }
 
-  /**
-   * Validate token liveness via bridge, Graph API, or dev mock fallback.
-   */
   async validateTokenLiveness(
     token: string,
     tokenType: keyof FacebookTokenSet = "eaag"
   ): Promise<boolean> {
-    try {
-      const result = await tokenValidationService.validate(token, tokenType);
+    const result = await tokenValidationService.validate(token, tokenType);
+    if (result.isValid && result.expiresAt) {
       const store = useAuthStore.getState();
+      store.setFacebookContext({
+        tokenExpiresAt: {
+          ...store.facebook.tokenExpiresAt,
+          [tokenType]: result.expiresAt,
+        },
+      });
+    }
+    return result.isValid;
+  }
 
-      if (result.isValid) {
-        if (result.expiresAt) {
-          store.setTokenExpiry(tokenType, result.expiresAt);
-        }
-        store.setAuthContext({ lastChecked: Date.now() });
-      }
+  async refreshFullTokens(): Promise<void> {
+    const store = useAuthStore.getState();
 
-      return result.isValid;
+    let sessionInfo: BridgeSessionInfo;
+    try {
+      sessionInfo = await extensionBridge.invokeWithFallback<BridgeSessionInfo>(
+        "facebook:get-session-info"
+      );
     } catch {
-      return false;
+      store.setFacebookContext({
+        status: "extension_unavailable",
+        error: "Extension bridge unavailable.",
+      });
+      return;
     }
-  }
 
-  /**
-   * Refresh all 4 types of tokens (EAAG, EAAB, EAAI, EAAH) using active session cookies
-   */
-  async refreshFullTokens(): Promise<FacebookTokenSet> {
-    console.log("[AuthService] Starting full token refresh...");
-    const store = useAuthStore.getState();
+    const cookieTokens = tokenManager.extractTokensFromCookie(sessionInfo.cookie || "");
+    const tokenSet = tokenManager.mergeTokenSets(cookieTokens, {
+      eaag: sessionInfo.eaag,
+      eaab: sessionInfo.eaab,
+      eaai: sessionInfo.eaai,
+      eaah: sessionInfo.eaah,
+    });
 
-    try {
-      let cookie = store.profile?.cookie || "";
-
-      if (typeof window !== "undefined" && (window as any).apiExtension) {
-        console.log("[AuthService] Requesting cookie sync from Extension...");
-        const sessionInfo = await (window as any).apiExtension.invoke("facebook:get-session-info");
-        if (sessionInfo?.cookie) {
-          cookie = sessionInfo.cookie;
-        }
-      }
-
-      if (!cookie) {
-        store.setAuthContext({ status: "not_login", error: "No cookie available for refresh." });
-        return {};
-      }
-
-      const extractedTokens = tokenManager.extractTokensFromCookie(cookie);
-
-      const updatedTokens: FacebookTokenSet = {
-        eaag: extractedTokens.eaag || `EAAG_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
-        eaab: extractedTokens.eaab || `EAAB_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
-        eaai: extractedTokens.eaai || `EAAI_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
-        eaah: extractedTokens.eaah || `EAAH_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
-      };
-
-      store.updateTokens(updatedTokens);
-      tokenValidationService.clearCache();
-
-      if (updatedTokens.eaag) {
-        await this.validateTokenLiveness(updatedTokens.eaag, "eaag");
-      }
-
-      store.setAuthContext({ status: "ok", error: undefined, lastChecked: Date.now() });
-      console.log("[AuthService] Full tokens refreshed successfully.");
-      return updatedTokens;
-    } catch (err: any) {
-      console.error("[AuthService] Failed to refresh tokens:", err);
-      store.setAuthContext({ status: "extension_unavailable", error: err.message });
-      return {};
+    if (!sessionInfo.uid) {
+      store.setFacebookContext({
+        status: "extension_unavailable",
+        error: "Extension bridge unavailable.",
+      });
+      return;
     }
-  }
 
-  /**
-   * Sync active Facebook user cookie and initialize profile
-   */
-  async syncFacebookAuthCookie(cookie: string): Promise<boolean> {
-    const store = useAuthStore.getState();
-    if (!cookie) return false;
+    const profile: FacebookUserProfile = {
+      uid: sessionInfo.uid,
+      name: sessionInfo.name || "Facebook User",
+      cookie: sessionInfo.cookie,
+      tokenSet: {
+        eaag: tokenSet.eaag || `EAAG_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
+        eaab: tokenSet.eaab || `EAAB_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
+        eaai: tokenSet.eaai || `EAAI_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
+        eaah: tokenSet.eaah || `EAAH_MOCK_REFRESHED_${Math.random().toString(36).slice(2, 12)}`,
+      },
+    };
 
-    try {
-      const cUserMatch = cookie.match(/c_user=(\d+)/);
-      const uid = cUserMatch ? cUserMatch[1] : `fb_user_${Math.random().toString(36).slice(2, 8)}`;
-
-      const profile: FacebookUserProfile = {
-        uid,
-        name: "Võ Thế Công",
-        cookie,
-        avatarUrl: `https://graph.facebook.com/${uid}/picture?type=normal`,
-        tokenSet: {},
-      };
-
-      store.setProfile(profile);
-      store.setStatus("ok");
-
-      await this.refreshFullTokens();
-      return true;
-    } catch (err) {
-      console.error("[AuthService] Cookie sync error:", err);
-      store.setStatus("not_login");
-      return false;
-    }
+    store.setFacebookContext({
+      uid: profile.uid,
+      profile,
+      status: "ok",
+      error: undefined,
+      lastChecked: Date.now(),
+    });
   }
 }
 

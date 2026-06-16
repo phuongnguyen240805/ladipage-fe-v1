@@ -1,12 +1,26 @@
 "use client";
 import { ThemeToggleButton } from "@/components/common/ThemeToggleButton";
+import { UpgradeModal } from "@/components/billing/UpgradeModal";
 import NotificationDropdown from "@/components/header/NotificationDropdown";
 import UserDropdown from "@/components/header/UserDropdown";
 import { useSidebar } from "@/context/SidebarContext";
+import { useAuthStore } from "@/features/auth/stores/auth.store";
+import { useBillingUsage, planTierLabel } from "@/features/billing/hooks/useBilling";
+import { useModal } from "@/hooks/useModal";
 import React, { useEffect, useRef } from "react";
 
 const AppHeader: React.FC = () => {
   const { isMobileOpen, toggleSidebar, toggleMobileSidebar } = useSidebar();
+  const profile = useAuthStore((s) => s.platform.profile);
+  const organizationId = useAuthStore(
+    (s) => s.platform.tenant?.organizationId
+  );
+  const { data: usage } = useBillingUsage();
+  const upgradeModal = useModal();
+
+  const displayName = profile?.nickname || profile?.username || "User";
+  const displayInitial = displayName.charAt(0).toLowerCase();
+  const creditsBalance = usage?.credits.balance ?? 250;
 
   const handleToggle = () => {
     if (window.innerWidth >= 1024) {
@@ -76,12 +90,12 @@ const AppHeader: React.FC = () => {
             )}
           </button>
 
-          {/* Profile Selector (cong) */}
+          {/* Profile Selector */}
           <div className="hidden sm:flex items-center gap-1.5 px-2 h-7 text-gray-700 dark:text-gray-300 text-[13px] font-medium cursor-pointer hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg transition select-none">
             <span className="flex items-center justify-center w-4.5 h-4.5 rounded-full bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-400 text-[10px] font-bold">
-              c
+              {displayInitial}
             </span>
-            <span>cong</span>
+            <span>{displayName}</span>
             <svg className="w-3 h-3 text-gray-400" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5"></path>
             </svg>
@@ -130,8 +144,11 @@ const AppHeader: React.FC = () => {
           </button>
 
           {/* Action Button: Nâng cấp ngay */}
-          <button className="hidden sm:inline-flex items-center justify-center h-7 px-3.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition cursor-pointer select-none whitespace-nowrap">
-            Nâng cấp ngay
+          <button
+            onClick={upgradeModal.openModal}
+            className="hidden sm:inline-flex items-center justify-center h-7 px-3.5 text-xs font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-lg shadow-xs transition cursor-pointer select-none whitespace-nowrap"
+          >
+            {usage ? `Nâng cấp · ${planTierLabel(usage.subscriptionTier)}` : "Nâng cấp ngay"}
           </button>
 
           <div className="flex items-center gap-1.5 border-l border-gray-200 dark:border-gray-800 pl-3 h-7">
@@ -148,7 +165,7 @@ const AppHeader: React.FC = () => {
                 <path fillRule="evenodd" d="M5 5a3 3 0 015-2.236A3 3 0 0114.83 6H16a2 2 0 110 4h-5V9a1 1 0 10-2 0v1H4a2 2 0 110-4h1.17C5.06 5.687 5 5.35 5 5zm4 1V5a1 1 0 10-2 0v1h2zm3 0H9v1h3a1 1 0 100-2z" clipRule="evenodd" />
                 <path d="M9 12H4v5a2 2 0 002 2h3v-7zm2 7h3a2 2 0 002-2v-5h-5v7z" />
               </svg>
-              <span>250</span>
+              <span>{creditsBalance}</span>
             </div>
 
             {/* Theme Toggle */}
@@ -164,6 +181,10 @@ const AppHeader: React.FC = () => {
           </div>
         </div>
       </div>
+      <UpgradeModal isOpen={upgradeModal.isOpen} onClose={upgradeModal.closeModal} />
+      {!organizationId && (
+        <div className="hidden" data-tenant-warning="missing-claims" />
+      )}
     </header>
   );
 };

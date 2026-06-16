@@ -1,78 +1,163 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
-import { AuthContext, FacebookUserProfile, FacebookTokenSet, CheckpointState, TokenExpiryMap } from "../types";
+import {
+  AUTH_STORE_KEY,
+  LEGACY_FB_AUTH_STORE_KEY,
+} from "../constants";
+import {
+  AuthState,
+  initialFacebookSession,
+  initialPlatformSession,
+} from "../types";
+import { clearAllSessionCookies } from "../utils/session-cookie";
+import { decodeJwtTenantContext } from "../utils/jwt-decode";
 import { tokenValidationService } from "../services/token-validation.service";
-import { clearSessionCookie } from "../utils/session-cookie";
 
-interface AuthState extends AuthContext {
-  setAuthContext: (context: Partial<AuthContext>) => void;
-  updateTokens: (tokens: Partial<FacebookTokenSet>) => void;
-  setTokenExpiry: (tokenType: keyof FacebookTokenSet, expiresAt?: number) => void;
-  setStatus: (status: CheckpointState) => void;
-  setProfile: (profile: FacebookUserProfile | null) => void;
-  clearAuth: () => void;
+/** Backfill tenant claims for sessions persisted before FE-0 added platform.tenant */
+function migratePlatformTenant(
+  platform: AuthState["platform"]
+): AuthState["platform"] {
+  const tenant =
+    platform.tenant && typeof platform.tenant === "object"
+      ? platform.tenant
+      : {};
+
+  if (
+    platform.nestToken &&
+    !tenant.organizationId &&
+    !tenant.tenantId
+  ) {
+    return {
+      ...platform,
+      tenant: decodeJwtTenantContext(platform.nestToken),
+    };
+  }
+
+  return { ...platform, tenant };
 }
 
-const initialContext: AuthContext = {
-  uid: null,
-  profile: null,
-  status: "not_login",
-  error: undefined,
-  lastChecked: undefined,
-  tokenExpiresAt: undefined,
-};
+function migrateLegacyFacebookStore(): Partial<AuthState["facebook"]> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(LEGACY_FB_AUTH_STORE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      state?: {
+        uid?: string | null;
+        profile?: AuthState["facebook"]["profile"];
+        status?: AuthState["facebook"]["status"];
+        error?: string;
+        lastChecked?: number;
+        tokenExpiresAt?: AuthState["facebook"]["tokenExpiresAt"];
+      };
+    };
+    localStorage.removeItem(LEGACY_FB_AUTH_STORE_KEY);
+    if (!parsed.state) return null;
+    return {
+      uid: parsed.state.uid ?? null,
+      profile: parsed.state.profile ?? null,
+      status: parsed.state.status ?? "not_login",
+      error: parsed.state.error,
+      lastChecked: parsed.state.lastChecked,
+      tokenExpiresAt: parsed.state.tokenExpiresAt,
+    };
+  } catch {
+    return null;
+  }
+}
 
 export const useAuthStore = create<AuthState>()(
   persist(
     (set) => ({
-      ...initialContext,
+      platform: { ...initialPlatformSession },
+      platformStatus: "idle",
+      authBootstrapped: false,
+      facebook: { ...initialFacebookSession },
 
-      setAuthContext: (context) =>
+      setPlatformSession: (session) =>
         set((state) => ({
-          ...state,
-          ...context,
+          platform: { ...state.platform, ...session },
         })),
 
-      updateTokens: (tokens) =>
-        set((state) => {
-          const currentProfile = state.profile || { uid: state.uid || "", name: "Facebook User" };
-          const currentTokens = currentProfile.tokenSet || {};
-          const newTokenSet: FacebookTokenSet = {
-            ...currentTokens,
-            ...tokens,
-          };
-          return {
-            profile: {
-              ...currentProfile,
-              tokenSet: newTokenSet,
-            },
-          };
-        }),
+      setPlatformStatus: (platformStatus) => set({ platformStatus }),
 
-      setTokenExpiry: (tokenType, expiresAt) =>
-        set((state) => {
-          const nextExpiry: TokenExpiryMap = { ...state.tokenExpiresAt };
-          if (expiresAt) {
-            nextExpiry[tokenType] = expiresAt;
-          } else {
-            delete nextExpiry[tokenType];
-          }
-          return { tokenExpiresAt: nextExpiry };
-        }),
+      setAuthBootstrapped: (authBootstrapped) => set({ authBootstrapped }),
 
-      setStatus: (status) => set({ status }),
+      setFacebookContext: (ctx) =>
+        set((state) => ({
+          facebook: { ...state.facebook, ...ctx },
+        })),
 
-      setProfile: (profile) => set({ profile, uid: profile ? profile.uid : null }),
+      clearPlatformAuth: () => {
+        set((state) => ({
+          platform: { ...initialPlatformSession },
+          platformStatus: "unauthenticated",
+          authBootstrapped: state.authBootstrapped,
+          facebook: state.facebook,
+        }));
+      },
 
-      clearAuth: () => {
-        clearSessionCookie();
+      clearFacebookAuth: () => {
         tokenValidationService.clearCache();
-        set(initialContext);
+        set((state) => ({
+          facebook: { ...initialFacebookSession },
+          platform: state.platform,
+          platformStatus: state.platformStatus,
+        }));
+      },
+
+      clearAllAuth: () => {
+        clearAllSessionCookies();
+        tokenValidationService.clearCache();
+        set((state) => ({
+          platform: { ...initialPlatformSession },
+          platformStatus: "unauthenticated",
+          authBootstrapped: state.authBootstrapped,
+          facebook: { ...initialFacebookSession },
+        }));
       },
     }),
     {
-      name: "facebook-auth-store", // Name of the key in storage
-      storage: createJSONStorage(() => localStorage), // Store in localStorage
+      name: AUTH_STORE_KEY,
+      storage: createJSONStorage(() => localStorage),
+      partialize: (state) => ({
+        platform: {
+          authMode: state.platform.authMode,
+          nestToken: state.platform.nestToken,
+          nestTokenExp: state.platform.nestTokenExp,
+          supabaseAccessToken: state.platform.supabaseAccessToken,
+          supabaseRefreshToken: state.platform.supabaseRefreshToken,
+          profile: state.platform.profile,
+          tenant: state.platform.tenant,
+        },
+        platformStatus: state.platformStatus,
+        facebook: state.facebook,
+      }),
+      merge: (persisted, current) => {
+        const merged = {
+          ...current,
+          ...(persisted as Partial<AuthState>),
+          platform: {
+            ...current.platform,
+            ...(persisted as AuthState)?.platform,
+          },
+        };
+        return {
+          ...merged,
+          platform: migratePlatformTenant(merged.platform),
+        };
+      },
+      onRehydrateStorage: () => (state) => {
+        if (state) {
+          state.setPlatformSession(
+            migratePlatformTenant(state.platform)
+          );
+        }
+        const legacy = migrateLegacyFacebookStore();
+        if (legacy && state) {
+          state.setFacebookContext(legacy);
+        }
+      },
     }
   )
 );

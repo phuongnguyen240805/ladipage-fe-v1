@@ -25,6 +25,9 @@
     "paths": {
       "@/*": [
         "./src/*"
+      ],
+      "@liora/api-types": [
+        "./packages/@liora/api-types/src/index.ts"
       ]
     }
   },

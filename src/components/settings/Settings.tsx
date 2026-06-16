@@ -1,10 +1,25 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
+import { ApiState } from "@/components/common/ApiState";
 import { useTheme } from "@/context/ThemeContext";
+import {
+  useIntegrationsSettings,
+  useUpdateIntegrations,
+  useWorkspaceSettings,
+} from "@/features/settings/hooks/useSettings";
 
 export default function Settings() {
   const { theme, toggleTheme } = useTheme();
+  const { data: workspace, isLoading: wsLoading, error: wsError } =
+    useWorkspaceSettings();
+  const {
+    data: integrations,
+    isLoading: intLoading,
+    error: intError,
+    refetch: refetchIntegrations,
+  } = useIntegrationsSettings();
+  const updateIntegrations = useUpdateIntegrations();
   const [themeMode, setThemeMode] = useState<string>("system");
 
   // Facebook Tokens State
@@ -24,21 +39,31 @@ export default function Settings() {
   // Loading indicator for reload button
   const [isReloading, setIsReloading] = useState(false);
 
-  // Load from localStorage on mount safely
   useEffect(() => {
     try {
       const savedThemeMode = localStorage.getItem("settings_theme_mode") || "system";
       setThemeMode(savedThemeMode);
-
-      setEaag(localStorage.getItem("settings_token_eaag") || "");
-      setEaab(localStorage.getItem("settings_token_eaab") || "");
-      setEaai(localStorage.getItem("settings_token_eaai") || "");
-      setEaah(localStorage.getItem("settings_token_eaah") || "");
-      setCookie(localStorage.getItem("settings_token_cookie") || "");
     } catch (e) {
-      console.error("Failed to load settings from localStorage:", e);
+      console.error("Failed to load theme from localStorage:", e);
     }
   }, []);
+
+  useEffect(() => {
+    if (!integrations?.facebook) return;
+    if (integrations.facebook.token) setEaag(integrations.facebook.token);
+  }, [integrations]);
+
+  const persistIntegrations = useCallback(
+    (next: { eaag: string; eaab: string; eaai: string; eaah: string }) => {
+      void updateIntegrations.mutateAsync({
+        facebook: {
+          token: next.eaag || undefined,
+          configured: Boolean(next.eaag),
+        },
+      });
+    },
+    [updateIntegrations]
+  );
 
   // Handle Theme Mode Change (System / Light / Dark)
   const handleThemeModeChange = (mode: string) => {
@@ -93,28 +118,35 @@ export default function Settings() {
   // Handle reload simulation
   const handleReload = () => {
     setIsReloading(true);
-    setTimeout(() => {
+    void refetchIntegrations().finally(() => {
       setIsReloading(false);
-      alert("Đã làm mới thông tin Facebook Tokens.");
-    }, 1000);
+    });
   };
 
-  // Helper to save token changes safely
-  const saveToken = (key: string, value: string) => {
-    try {
-      localStorage.setItem(key, value);
-    } catch (e) {
-      console.error(e);
-    }
+  const handleTokenBlur = () => {
+    persistIntegrations({ eaag, eaab, eaai, eaah });
   };
 
   return (
+    <ApiState
+      isLoading={wsLoading || intLoading}
+      error={wsError ?? intError}
+    >
     <div className="flex flex-col gap-5 w-full text-gray-800 dark:text-gray-200">
       {/* Container Settings Panel */}
       <div className="flex flex-col bg-white dark:bg-[#11121e]  dark:border-gray-800 rounded-2xl shadow-theme-xs min-h-[550px] w-full overflow-hidden p-6 md:p-8">
       
         {/* Content */}
         <div className="flex flex-col gap-6 text-left">
+          {workspace && (
+            <div className="bg-blue-50/50 dark:bg-blue-950/20 border border-blue-100 dark:border-blue-900/30 rounded-xl p-4">
+              <span className="text-[10px] font-bold text-blue-600 uppercase">Workspace</span>
+              <p className="text-sm font-bold text-gray-900 dark:text-white mt-1">
+                {workspace.name}
+              </p>
+              <p className="text-[10px] text-gray-500 mt-0.5">{workspace.timezone}</p>
+            </div>
+          )}
           {/* Row 1: Giao diện */}
           <div className="bg-gray-50/50 dark:bg-gray-900/40 border border-gray-150 dark:border-gray-800 rounded-xl p-4.5 flex items-center justify-between gap-4">
             <div className="flex flex-col">
@@ -169,10 +201,8 @@ export default function Settings() {
                     type={showEaag ? "text" : "password"}
                     placeholder="Nhập Token EAAG..."
                     value={eaag}
-                    onChange={(e) => {
-                      setEaag(e.target.value);
-                      saveToken("settings_token_eaag", e.target.value);
-                    }}
+                    onChange={(e) => setEaag(e.target.value)}
+                    onBlur={handleTokenBlur}
                     className="w-full bg-white dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl py-2 pl-4 pr-10 text-xs font-semibold focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all shadow-theme-xs text-gray-800 dark:text-gray-200"
                   />
                   <button
@@ -204,10 +234,8 @@ export default function Settings() {
                     type={showEaab ? "text" : "password"}
                     placeholder="Nhập Token EAAB..."
                     value={eaab}
-                    onChange={(e) => {
-                      setEaab(e.target.value);
-                      saveToken("settings_token_eaab", e.target.value);
-                    }}
+                    onChange={(e) => setEaab(e.target.value)}
+                    onBlur={handleTokenBlur}
                     className="w-full bg-white dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl py-2 pl-4 pr-10 text-xs font-semibold focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all shadow-theme-xs text-gray-800 dark:text-gray-200"
                   />
                   <button
@@ -239,10 +267,8 @@ export default function Settings() {
                     type={showEaai ? "text" : "password"}
                     placeholder="Nhập Token EAAI..."
                     value={eaai}
-                    onChange={(e) => {
-                      setEaai(e.target.value);
-                      saveToken("settings_token_eaai", e.target.value);
-                    }}
+                    onChange={(e) => setEaai(e.target.value)}
+                    onBlur={handleTokenBlur}
                     className="w-full bg-white dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl py-2 pl-4 pr-10 text-xs font-semibold focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all shadow-theme-xs text-gray-800 dark:text-gray-200"
                   />
                   <button
@@ -274,10 +300,8 @@ export default function Settings() {
                     type={showEaah ? "text" : "password"}
                     placeholder="Nhập Token EAAH..."
                     value={eaah}
-                    onChange={(e) => {
-                      setEaah(e.target.value);
-                      saveToken("settings_token_eaah", e.target.value);
-                    }}
+                    onChange={(e) => setEaah(e.target.value)}
+                    onBlur={handleTokenBlur}
                     className="w-full bg-white dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl py-2 pl-4 pr-10 text-xs font-semibold focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all shadow-theme-xs text-gray-800 dark:text-gray-200"
                   />
                   <button
@@ -309,10 +333,7 @@ export default function Settings() {
                     type={showCookie ? "text" : "password"}
                     placeholder="Nhập Cookie Facebook..."
                     value={cookie}
-                    onChange={(e) => {
-                      setCookie(e.target.value);
-                      saveToken("settings_token_cookie", e.target.value);
-                    }}
+                    onChange={(e) => setCookie(e.target.value)}
                     className="w-full bg-white dark:bg-gray-950 border border-gray-150 dark:border-gray-800 rounded-xl py-2 pl-4 pr-10 text-xs font-semibold focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all shadow-theme-xs text-gray-800 dark:text-gray-200"
                   />
                   <button
@@ -338,5 +359,6 @@ export default function Settings() {
         </div>
       </div>
     </div>
+    </ApiState>
   );
 }

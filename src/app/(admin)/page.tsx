@@ -2,6 +2,16 @@
 
 import React, { useState } from "react";
 import Link from "next/link";
+import { ApiState } from "@/components/common/ApiState";
+import {
+  useDashboardOnboarding,
+  useDashboardSummary,
+} from "@/features/dashboard/hooks/useDashboard";
+import { useAuthStore } from "@/features/auth/stores/auth.store";
+import {
+  defaultReportRange,
+  useCustomersReport,
+} from "@/features/analytics/hooks/useReports";
 
 type Step = {
   id: number;
@@ -282,6 +292,21 @@ export default function GeneralOverview() {
   const [activeStepId, setActiveStepId] = useState(1);
   const [bottomTab, setBottomTab] = useState<"campaign" | "landing-page">("campaign");
 
+  const profile = useAuthStore((s) => s.platform.profile);
+  const {
+    data: summary,
+    isLoading: summaryLoading,
+    error: summaryError,
+  } = useDashboardSummary();
+  const { data: onboarding } = useDashboardOnboarding();
+  const reportRange = defaultReportRange();
+  const { data: customersReport } = useCustomersReport(reportRange);
+
+  const displayName = profile?.nickname || profile?.username || "bạn";
+  const totalCustomers = summary?.totalCustomers ?? 0;
+  const newCustomers = summary?.newCustomersThisWeek ?? 0;
+  const segmentRows = customersReport?.segments ?? [];
+
   const steps = stepsData[activeTab] || stepsData["landing-page"];
   
   // Find current active step details
@@ -306,7 +331,7 @@ export default function GeneralOverview() {
       <div className="flex flex-col gap-2">
         <div className="inline-flex items-center gap-1.5 self-start px-3 py-1 text-sm font-semibold text-blue-600 bg-blue-50 dark:text-blue-400 dark:bg-blue-950/30 rounded-full">
           <span>👋</span>
-          <span>Chào buổi chiều, cong</span>
+          <span>Chào buổi chiều, {displayName}</span>
         </div>
         <h1 className="text-2xl md:text-3xl font-bold text-slate-800 dark:text-white">
           Tổng quan
@@ -331,11 +356,19 @@ export default function GeneralOverview() {
               <div className="w-24 bg-gray-100 dark:bg-gray-800 rounded-full h-1.5 overflow-hidden hidden sm:block">
                 <div 
                   className="bg-blue-600 h-1.5 rounded-full transition-all duration-500" 
-                  style={{ width: `${(steps.filter(s => s.isCompleted).length / steps.length) * 100}%` }}
+                  style={{
+                    width: `${
+                      onboarding
+                        ? onboarding.progressPercent
+                        : (steps.filter(s => s.isCompleted).length / steps.length) * 100
+                    }%`,
+                  }}
                 />
               </div>
               <span className="text-sm font-semibold text-slate-400 dark:text-slate-500">
-                {steps.filter(s => s.isCompleted).length}/{steps.length}
+                {onboarding
+                  ? `${onboarding.completedCount}/${onboarding.totalCount}`
+                  : `${steps.filter(s => s.isCompleted).length}/${steps.length}`}
               </span>
             </div>
             <button className="text-slate-400 hover:text-slate-600 dark:hover:text-gray-300">
@@ -517,6 +550,7 @@ export default function GeneralOverview() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* Left Widget: Customers Stats (5 Cols) */}
         <div className="lg:col-span-5 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-2xl p-5 shadow-theme-xs flex flex-col justify-between">
+          <ApiState isLoading={summaryLoading} error={summaryError}>
           <div className="space-y-6">
             {/* Header */}
             <div className="flex items-center justify-between">
@@ -541,7 +575,7 @@ export default function GeneralOverview() {
                   Tổng khách hàng
                 </span>
                 <p className="text-3xl font-bold text-slate-800 dark:text-white tracking-tight">
-                  0
+                  {totalCustomers}
                 </p>
               </div>
               <div className="bg-[#f8fafc] dark:bg-gray-800/40 border border-gray-100 dark:border-gray-800/60 p-4 rounded-xl flex flex-col gap-1.5">
@@ -549,7 +583,7 @@ export default function GeneralOverview() {
                   Khách mới kỳ này
                 </span>
                 <p className="text-3xl font-bold text-slate-800 dark:text-white tracking-tight">
-                  +0
+                  +{newCustomers}
                 </p>
               </div>
             </div>
@@ -560,39 +594,34 @@ export default function GeneralOverview() {
                 Phân khúc nổi bật
               </h4>
               <div className="space-y-3.5">
-                {/* Segment 1 */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-sm font-medium text-slate-500 dark:text-slate-400">
-                    <span>New Subscribers</span>
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">0</span>
-                  </div>
-                  <div className="w-full bg-gray-100 dark:bg-gray-800 rounded-full h-1 overflow-hidden">
-                    <div className="bg-blue-600 h-1 rounded-full" style={{ width: "0%" }} />
-                  </div>
-                </div>
-                {/* Segment 2 */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-sm font-medium text-slate-500 dark:text-slate-400">
-                    <span>SMS Subscribers</span>
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">0</span>
-                  </div>
-                  <div className="w-full bg-gray-100 dark:bg-gray-800 rounded-full h-1 overflow-hidden">
-                    <div className="bg-blue-600 h-1 rounded-full" style={{ width: "0%" }} />
-                  </div>
-                </div>
-                {/* Segment 3 */}
-                <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-sm font-medium text-slate-500 dark:text-slate-400">
-                    <span>Email Subscribers</span>
-                    <span className="font-semibold text-slate-700 dark:text-slate-300">0</span>
-                  </div>
-                  <div className="w-full bg-gray-100 dark:bg-gray-800 rounded-full h-1 overflow-hidden">
-                    <div className="bg-blue-600 h-1 rounded-full" style={{ width: "0%" }} />
-                  </div>
-                </div>
+                {(segmentRows.length > 0 ? segmentRows : [
+                  { segmentId: 0, name: "Chưa có phân khúc", count: 0 },
+                ]).slice(0, 3).map((segment) => {
+                  const maxCount = Math.max(
+                    ...segmentRows.map((s) => s.count),
+                    1
+                  );
+                  const width = segmentRows.length
+                    ? `${(segment.count / maxCount) * 100}%`
+                    : "0%";
+                  return (
+                    <div key={segment.segmentId} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-sm font-medium text-slate-500 dark:text-slate-400">
+                        <span>{segment.name}</span>
+                        <span className="font-semibold text-slate-700 dark:text-slate-300">
+                          {segment.count}
+                        </span>
+                      </div>
+                      <div className="w-full bg-gray-100 dark:bg-gray-800 rounded-full h-1 overflow-hidden">
+                        <div className="bg-blue-600 h-1 rounded-full" style={{ width }} />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>
+          </ApiState>
 
           {/* Buttons Row */}
           <div className="flex items-center gap-3 pt-6 mt-6 border-t border-gray-100 dark:border-gray-800">

@@ -7,11 +7,14 @@ const ReactApexChart = dynamic(() => import("react-apexcharts"), {
   ssr: false,
 });
 
+import type { ReportDateRange } from "@/lib/api/endpoints/analytics.api";
+
 interface AutomationReportProps {
-  isSimulated: boolean;
+  dateRange: ReportDateRange;
 }
 
-export const AutomationReport: React.FC<AutomationReportProps> = ({ isSimulated }) => {
+export const AutomationReport: React.FC<AutomationReportProps> = ({ dateRange: _dateRange }) => {
+  const isSimulated = false;
   const [activeTab, setActiveTab] = useState("overview");
 
   // Chart 1: Categories (02/06 to 13/06) - 12 days
